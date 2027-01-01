@@ -1,0 +1,2 @@
+[device]
+summary = "Limit: {limit}, connected: {count}"

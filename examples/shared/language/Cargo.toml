@@ -1,0 +1,8 @@
+[package]
+name = "shared-language"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+i18n = { package = "localnx", path = "../../.." }

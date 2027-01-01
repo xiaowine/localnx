@@ -1,0 +1,9 @@
+[package]
+name = "shared-client"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+shared-language = { path = "../language" }
+shared-library = { path = "../other" }

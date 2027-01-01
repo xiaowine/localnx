@@ -1,0 +1,8 @@
+[account]
+login = "登录"
+
+[device]
+battery = "剩余电量 {level}%"
+
+[transfer]
+progress = "正在传输 {name}，进度 {percent}%"

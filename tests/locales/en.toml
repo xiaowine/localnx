@@ -1,0 +1,12 @@
+[ui]
+confirm = "OK"
+literal = "{{ok}}"
+number = "#{id:08X} / {id}"
+usage = "{amount:.2} MB"
+
+[ui.nested]
+progress = "{percent}%: {name}"
+repeat = "{b} and {a} / {a}"
+
+[development]
+trace = "Report"

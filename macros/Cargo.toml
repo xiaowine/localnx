@@ -1,0 +1,15 @@
+[package]
+name = "localnx-macros"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+description = "Compile-time locale and catalog generation for localnx"
+
+[lib]
+proc-macro = true
+
+[dependencies]
+proc-macro2 = "1"
+quote = "1"
+syn = { version = "2", features = ["full"] }
+toml = { version = "1.2", default-features = false, features = ["std", "parse", "serde"] }

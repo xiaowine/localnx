@@ -1,0 +1,8 @@
+[account]
+login = "Sign in"
+
+[device]
+battery = "Battery level: {level}%"
+
+[transfer]
+progress = "{percent}% complete for {name}"

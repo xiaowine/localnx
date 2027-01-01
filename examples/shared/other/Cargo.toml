@@ -1,0 +1,8 @@
+[package]
+name = "shared-library"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+language = { package = "shared-language", path = "../language" }
