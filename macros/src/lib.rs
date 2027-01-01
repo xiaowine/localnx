@@ -3,6 +3,7 @@ mod catalog;
 mod generate;
 mod locales;
 mod resources;
+mod shared;
 
 use proc_macro::TokenStream;
 

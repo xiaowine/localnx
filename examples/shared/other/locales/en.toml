@@ -1,2 +1,2 @@
 [device]
-summary = "Limit: {limit}, connected: {count}"
+summary = "Limit: {limit}, {@shared::device.connected}: {count}"

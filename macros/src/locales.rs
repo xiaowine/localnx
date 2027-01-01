@@ -10,6 +10,7 @@ struct Config {
     default: LitStr,
     supported: Vec<LitStr>,
     fallback: bool,
+    shared: Option<LitStr>,
 }
 
 impl Parse for Config {
@@ -17,6 +18,7 @@ impl Parse for Config {
         let mut default = None;
         let mut supported = None;
         let mut fallback = None;
+        let mut shared = None;
         while !input.is_empty() {
             let key = input.call(Ident::parse_any)?;
             input.parse::<Token![:]>()?;
@@ -34,7 +36,8 @@ impl Parse for Config {
                 "fallback" if fallback.is_none() => {
                     fallback = Some(input.parse::<LitBool>()?.value);
                 }
-                "default" | "supported" | "fallback" => {
+                "shared" if shared.is_none() => shared = Some(input.parse()?),
+                "default" | "supported" | "fallback" | "shared" => {
                     return Err(Error::new(key.span(), format!("duplicate option `{key}`")));
                 }
                 _ => {
@@ -52,6 +55,7 @@ impl Parse for Config {
             default: default.ok_or_else(|| input.error("missing `default` locale"))?,
             supported: supported.ok_or_else(|| input.error("missing `supported` locales"))?,
             fallback: fallback.unwrap_or(false),
+            shared,
         })
     }
 }
@@ -91,6 +95,7 @@ pub(crate) fn expand(input: TokenStream) -> Result<TokenStream> {
         default,
         supported,
         fallback,
+        shared,
     } = syn::parse2(input)?;
     let default_tag = default.value();
     let mut default_index = None;
@@ -129,6 +134,10 @@ pub(crate) fn expand(input: TokenStream) -> Result<TokenStream> {
             "default locale must be listed in `supported`",
         )
     })?;
+    let (tracking, terms) = match shared {
+        Some(path) => crate::shared::export(&path, &supported, index, fallback)?,
+        None => (TokenStream::new(), TokenStream::new()),
+    };
     let default_variant = &variants[index];
     let default_index = Literal::usize_unsuffixed(index);
     // The outer define_locales! wrapper lives in localnx. Resolve $crate at
@@ -136,6 +145,7 @@ pub(crate) fn expand(input: TokenStream) -> Result<TokenStream> {
     let owner = quote::quote_spanned!(default.span()=> $crate);
 
     Ok(quote! {
+        #tracking
         /// The locales shared by all catalogs in this application.
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
         pub enum Locale {
@@ -200,7 +210,7 @@ pub(crate) fn expand(input: TokenStream) -> Result<TokenStream> {
         macro_rules! catalog {
             ($($options:tt)*) => {
                 #owner::__localnx::__catalog! {
-                    (#owner) [#((#supported, #variants)),*] #default_index #fallback ; $($options)*
+                    (#owner) [#((#supported, #variants)),*] #default_index #fallback [#terms] ; $($options)*
                 }
             };
         }

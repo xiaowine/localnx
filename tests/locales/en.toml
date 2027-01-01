@@ -1,12 +1,21 @@
+[ui_extra]
+label = "{{{@ui.literal}}}"
+
 [ui]
+caption = "{@ui.nested.title} / {@ui.confirm} / {@ui.nested.title}"
+sample = "{@ui.caption} {{@ui.confirm}} {id:08X}"
 confirm = "OK"
 literal = "{{ok}}"
 number = "#{id:08X} / {id}"
 usage = "{amount:.2} MB"
 
 [ui.nested]
+title = "{@shared.labels.action} {@ui.literal}"
 progress = "{percent}%: {name}"
 repeat = "{b} and {a} / {a}"
 
 [development]
 trace = "Report"
+
+[shared.labels]
+action = "Choose"

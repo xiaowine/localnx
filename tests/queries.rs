@@ -28,6 +28,28 @@ fn static_get_is_const_and_queries_follow_declared_order() {
 }
 
 #[test]
+fn nested_references_keep_literal_braces_and_per_locale_formats() {
+    const CAPTION: &str = tr::ui::caption::get(Locale::En);
+    assert_eq!(CAPTION, "Choose {ok} / OK / Choose {ok}");
+    assert_eq!(tr::ui::caption(), "选择{确定}");
+    assert_eq!(
+        tr::ui_extra::label::all().collect::<Vec<_>>(),
+        [(Locale::En, "{{ok}}"), (Locale::ZhCn, "{确定}")]
+    );
+    assert_eq!(tr::ui::sample(255), "255：选择{确定}");
+    assert_eq!(
+        tr::ui::sample::all(255_u16).collect::<Vec<_>>(),
+        [
+            (
+                Locale::En,
+                "Choose {ok} / OK / Choose {ok} {@ui.confirm} 000000FF".into()
+            ),
+            (Locale::ZhCn, "255：选择{确定}".into()),
+        ]
+    );
+}
+
+#[test]
 fn distinct_formats_share_one_argument() {
     assert_eq!(tr::ui::number::get(Locale::En, 255_u16), "#000000FF / 255");
     assert_eq!(tr::ui::number(255), "编号 255");

@@ -1,12 +1,21 @@
+[ui_extra]
+label = "{@ui.literal}"
+
 [ui]
+caption = "{@ui.nested.title}"
+sample = "{id}：{@ui.caption}"
 confirm = "确定"
 literal = "{{确定}}"
 number = "编号 {id}"
 usage = "{amount:.1} 兆"
 
 [ui.nested]
+title = "{@shared.labels.action}{@ui.literal}"
 progress = "{name}（{percent}%）"
 repeat = "{a} + {b}"
 
 [development]
 trace = "报告"
+
+[shared.labels]
+action = "选择"

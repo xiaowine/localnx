@@ -1,3 +1,4 @@
+mod references;
 mod template;
 
 use proc_macro2::Span;
@@ -14,16 +15,84 @@ pub(crate) struct Catalog {
     pub files: Vec<PathBuf>,
 }
 
+pub(crate) fn directory(path: &syn::LitStr) -> Result<PathBuf> {
+    let base = std::env::var_os("CARGO_MANIFEST_DIR")
+        .ok_or_else(|| Error::new(path.span(), "missing CARGO_MANIFEST_DIR"))?;
+    Ok(PathBuf::from(base).join(path.value()))
+}
+
+impl Catalog {
+    pub(crate) fn tracking(&self) -> Result<proc_macro2::TokenStream> {
+        let mut tokens = proc_macro2::TokenStream::new();
+        for file in &self.files {
+            let path = file
+                .to_str()
+                .ok_or_else(|| error(file, "non UTF-8 catalog path"))?;
+            tokens.extend(quote::quote! { const _: &str = ::core::include_str!(#path); });
+        }
+        Ok(tokens)
+    }
+}
+
 pub(crate) struct Message {
     pub key: String,
     pub translations: Vec<String>,
     pub params: Params,
 }
 
-type Params = BTreeMap<String, BTreeSet<String>>;
+impl Message {
+    // Empty translations cannot occur in a valid input. Missing slots borrow
+    // the expanded default only when emitting a local message, never a term.
+    pub(crate) fn texts(&self, default: usize) -> impl Iterator<Item = &str> {
+        self.translations.iter().map(move |value| {
+            if value.is_empty() {
+                self.translations[default].as_str()
+            } else {
+                value.as_str()
+            }
+        })
+    }
+}
+
+type Params = BTreeMap<String, BTreeSet<&'static str>>;
 type Entries = BTreeMap<String, Template>;
 
-pub(crate) fn load(dir: &Path, tags: &[String], default: usize, fallback: bool) -> Result<Catalog> {
+pub(crate) type Terms = BTreeMap<String, Vec<String>>;
+
+#[derive(Clone, Copy)]
+struct Shared<'a> {
+    terms: &'a Terms,
+    index: usize,
+}
+
+impl<'a> Shared<'a> {
+    fn get(self, key: &str) -> Option<&'a str> {
+        let text = &self.terms.get(key)?[self.index];
+        (!text.is_empty()).then_some(text.as_str())
+    }
+
+    fn is_group(self, key: &str) -> bool {
+        let prefix = format!("{key}.");
+        self.terms
+            .range(prefix.clone()..)
+            .take_while(|(k, _)| k.starts_with(&prefix))
+            .any(|(_, values)| !values[self.index].is_empty())
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Scope<'a> {
+    Terms,
+    Local(Option<&'a Terms>),
+}
+
+pub(crate) fn load(
+    dir: &Path,
+    tags: &[String],
+    default: usize,
+    fallback: bool,
+    scope: Scope<'_>,
+) -> Result<Catalog> {
     let path = |index: usize| dir.join(format!("{}.toml", tags[index]));
     let mut files = Vec::with_capacity(tags.len());
     let mut read = |index| {
@@ -35,7 +104,23 @@ pub(crate) fn load(dir: &Path, tags: &[String], default: usize, fallback: bool) 
             }
             Err(e) => return Err(error(&file, e)),
         };
-        let entries = parse(&file, &source)?;
+        let shared = match scope {
+            Scope::Local(terms) => terms.map(|terms| Shared { terms, index }),
+            Scope::Terms => None,
+        };
+        let mut entries = parse(&file, &source, shared)?;
+        for (key, entry) in &mut entries {
+            match scope {
+                Scope::Terms if !entry.params.is_empty() => {
+                    return Err(error(
+                        &file,
+                        format_args!("shared term `{key}` contains dynamic parameters"),
+                    ));
+                }
+                Scope::Terms => (),
+                Scope::Local(_) => entry.finish(),
+            }
+        }
         files.push(file);
         Ok(entries)
     };
@@ -48,7 +133,7 @@ pub(crate) fn load(dir: &Path, tags: &[String], default: usize, fallback: bool) 
     }
     let mut messages: Vec<_> = entries
         .into_iter()
-        .map(|(key, Template { text, params })| {
+        .map(|(key, Template { text, params, .. })| {
             let mut translations = vec![String::new(); tags.len()];
             translations[default] = text;
             Message {
@@ -65,15 +150,20 @@ pub(crate) fn load(dir: &Path, tags: &[String], default: usize, fallback: bool) 
             continue;
         }
         let mut entries = match read(index) {
-            Ok(entries) => entries,
+            Ok(entries) => entries.into_iter().peekable(),
             Err(e) => {
                 combine(&mut errors, e);
                 continue;
             }
         };
+        // Both inputs are ordered by the full key. Consume each translation once.
+        let extra = |key: &str| error(&path(index), format_args!("extra translation `{key}`"));
         for message in &mut messages {
             let key = &message.key;
-            match entries.remove(key) {
+            while let Some((unexpected, _)) = entries.next_if(|(k, _)| k < key) {
+                combine(&mut errors, extra(&unexpected));
+            }
+            match entries.next_if(|(k, _)| k == key).map(|(_, entry)| entry) {
                 Some(entry) if entry.params.keys().eq(message.params.keys()) => {
                     message.translations[index] = entry.text;
                     for (name, traits) in entry.params {
@@ -93,20 +183,15 @@ pub(crate) fn load(dir: &Path, tags: &[String], default: usize, fallback: bool) 
                         ),
                     );
                 }
-                None if fallback => {
-                    message.translations[index] = message.translations[default].clone();
-                }
+                None if fallback => (),
                 None => combine(
                     &mut errors,
                     error(&path(index), format_args!("missing translation `{key}`")),
                 ),
             }
         }
-        for key in entries.keys() {
-            combine(
-                &mut errors,
-                error(&path(index), format_args!("extra translation `{key}`")),
-            );
+        for (key, _) in entries {
+            combine(&mut errors, extra(&key));
         }
     }
     match errors {
@@ -115,14 +200,27 @@ pub(crate) fn load(dir: &Path, tags: &[String], default: usize, fallback: bool) 
     }
 }
 
-fn parse(path: &Path, source: &str) -> Result<Entries> {
+fn parse(path: &Path, source: &str, shared: Option<Shared<'_>>) -> Result<Entries> {
     let table = source.parse::<toml::Table>().map_err(|e| error(path, e))?;
     let mut entries = Entries::new();
-    collect(path, "", table, &mut entries)?;
-    Ok(entries)
+    let mut nodes = BTreeSet::new();
+    let mut errors = collect(path, "", table, &mut entries, &mut nodes).err();
+    if let Err(e) = references::expand(path, &mut entries, &nodes, shared) {
+        combine(&mut errors, e);
+    }
+    match errors {
+        Some(e) => Err(e),
+        None => Ok(entries),
+    }
 }
 
-fn collect(path: &Path, prefix: &str, table: toml::Table, entries: &mut Entries) -> Result<()> {
+fn collect(
+    path: &Path,
+    prefix: &str,
+    table: toml::Table,
+    entries: &mut Entries,
+    nodes: &mut BTreeSet<String>,
+) -> Result<()> {
     let mut errors = None;
     for (name, value) in table {
         let valid = valid_name(&name);
@@ -143,9 +241,12 @@ fn collect(path: &Path, prefix: &str, table: toml::Table, entries: &mut Entries)
             );
             continue;
         }
+        if !value.is_str() {
+            nodes.insert(key.clone());
+        }
         let result = match value {
             toml::Value::Table(children) if !children.is_empty() => {
-                collect(path, &key, children, entries)
+                collect(path, &key, children, entries, nodes)
             }
             toml::Value::String(text) if !text.trim().is_empty() => match Template::parse(text) {
                 Ok(template) => {

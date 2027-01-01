@@ -1,2 +1,2 @@
 [device]
-summary = "已连接 {count} 台设备，上限 {limit} 台"
+summary = "{@shared::device.connected} {count} 台，上限 {limit} 台"

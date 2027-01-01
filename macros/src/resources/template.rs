@@ -3,14 +3,18 @@ use super::{Params, valid_name};
 pub(super) struct Template {
     pub text: String,
     pub params: Params,
+    pub references: Vec<std::ops::Range<usize>>,
+    pub escaped: bool,
 }
 
 impl Template {
-    pub fn parse(mut text: String) -> Result<Self, String> {
+    pub fn parse(text: String) -> Result<Self, String> {
         let mut params = Params::new();
-        let mut rest = text.as_str();
+        let mut references = Vec::new();
         let mut escaped = false;
-        while let Some(index) = rest.find(['{', '}']) {
+        let mut rest = text.as_str();
+        // Both delimiters are ASCII, so a match is always a UTF-8 boundary.
+        while let Some(index) = rest.bytes().position(|b| matches!(b, b'{' | b'}')) {
             rest = &rest[index..];
             if rest.starts_with("{{") || rest.starts_with("}}") {
                 escaped = true;
@@ -23,7 +27,18 @@ impl Template {
             let Some((field, tail)) = field.split_once('}') else {
                 return Err("unclosed `{`; use `{{` for a literal brace".into());
             };
+            let start = text.len() - rest.len();
             rest = tail;
+            if let Some(target) = field.strip_prefix('@') {
+                let key = target.strip_prefix("shared::").unwrap_or(target);
+                if !key.split('.').all(valid_name) {
+                    return Err(format!(
+                        "invalid static reference `{{{field}}}`: expected a dotted key path"
+                    ));
+                }
+                references.push(start..text.len() - tail.len());
+                continue;
+            }
             let field = field.trim_end();
             let (name, spec) = field.split_once(':').unwrap_or((field, ""));
             if !valid_name(name) {
@@ -32,13 +47,21 @@ impl Template {
                 ));
             }
             let bound = format_trait(spec).map_err(|e| format!("`{{{field}}}`: {e}"))?;
-            params
-                .entry(name.to_owned())
-                .or_default()
-                .insert(bound.to_owned());
+            params.entry(name.to_owned()).or_default().insert(bound);
         }
-        // Only formatted translations pass through format!, which decodes escapes itself.
-        if escaped && params.is_empty() {
+        Ok(Self {
+            text,
+            params,
+            references,
+            escaped,
+        })
+    }
+
+    // Preserve doubled braces through every substitution, including the shared
+    // catalog boundary. Only static output bypasses Rust's format! decoder.
+    pub fn finish(&mut self) {
+        let text = &mut self.text;
+        if self.escaped && self.params.is_empty() {
             let mut second = false;
             text.retain(|ch| {
                 let keep = !second;
@@ -46,7 +69,6 @@ impl Template {
                 keep
             });
         }
-        Ok(Self { text, params })
     }
 }
 

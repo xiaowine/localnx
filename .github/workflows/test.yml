@@ -1,0 +1,77 @@
+name: Test
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy --no-self-update --default
+      - run: cargo fmt --all --check
+      - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+      - run: cargo test --locked --workspace --all-features
+      - name: Check feature combinations and incremental rebuilds
+        run: |
+          cargo check --locked -p localnx --no-default-features
+          cargo test --locked -p localnx --features system --test languages --test queries
+          cargo test --locked -p localnx --features serde --test queries
+          cargo test --locked -p localnx --test incremental -- --ignored
+      - name: Test minimum supported Rust version
+        run: |
+          rustup toolchain install 1.88.0 --profile minimal --no-self-update
+          cargo +1.88.0 test --locked --workspace --all-features
+      - name: Build API documentation
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --locked -p localnx --all-features --no-deps
+      - name: Package both crates
+        run: |
+          cargo package --locked -p localnx-macros -p localnx
+          cmp LICENSE macros/LICENSE
+      - name: Run both README quick starts as standalone applications
+        shell: python
+        run: |
+          from pathlib import Path
+          import re
+          import subprocess
+          import tempfile
+          import tomllib
+
+          version = tomllib.loads(Path('Cargo.toml').read_text())['workspace']['package']['version']
+          packages = Path('target/package').resolve()
+          overrides = '[patch.crates-io]\n'
+          for name in ('localnx', 'localnx-macros'):
+              package = packages / f'{name}-{version}'
+              assert (package / 'LICENSE').read_bytes() == Path('LICENSE').read_bytes()
+              overrides += f'{name} = {{ path = "{package}" }}\n'
+
+          for doc in ('README.md', 'README.zh-CN.md'):
+              print(f'Running {doc}', flush=True)
+              source = Path(doc).read_text(encoding='utf-8')
+              deps, en, zh = re.findall(r'```toml\n(.*?)```', source, re.S)
+              main, = re.findall(r'```rust\n(.*?)```', source, re.S)
+              with tempfile.TemporaryDirectory() as tmp:
+                  root = Path(tmp)
+                  app = root / 'app'
+                  (app / 'src').mkdir(parents=True)
+                  (app / 'locales').mkdir()
+                  package = '[package]\nname="quickstart"\nversion="0.1.0"\nedition="2024"\n'
+                  (app / 'Cargo.toml').write_text(package + deps + overrides, encoding='utf-8')
+                  (app / 'locales/en.toml').write_text(en, encoding='utf-8')
+                  (app / 'locales/zh-CN.toml').write_text(zh, encoding='utf-8')
+                  (app / 'src/main.rs').write_text(main, encoding='utf-8')
+                  subprocess.run(['cargo', 'run', '--offline'], cwd=app, check=True)
+      - name: Run examples
+        run: |
+          cargo run --locked --example basic
+          cargo run --locked -p shared-client

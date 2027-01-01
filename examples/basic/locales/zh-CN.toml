@@ -1,8 +1,11 @@
+[brand]
+app = "笔记"
+
 [account]
-login = "登录"
+login = "登录{@brand.app}"
 
 [device]
 battery = "剩余电量 {level}%"
 
 [transfer]
-progress = "正在传输 {name}，进度 {percent}%"
+progress = "{@brand.app}正在传输 {name}，进度 {percent:.1}%"

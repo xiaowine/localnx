@@ -5,15 +5,23 @@ resolver = "3"
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.88"
+license = "Apache-2.0"
+readme = "README.md"
 repository = "https://github.com/xiaowine/localnx"
 
 [package]
 name = "localnx"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+readme.workspace = true
 repository.workspace = true
 description = "Compile-time localization for Rust with typed messages and shared locales"
 keywords = ["i18n", "l10n", "translation", "localization", "toml"]
+categories = ["internationalization", "localization"]
+include = ["/src/**", "/examples/basic/**", "/tests/**", "/docs/**", "/README.md", "/README.zh-CN.md", "/LICENSE"]
 
 [features]
 default = ["macros"]

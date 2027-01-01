@@ -1,8 +1,11 @@
+[brand]
+app = "Notes"
+
 [account]
-login = "Sign in"
+login = "Sign in to {@brand.app}"
 
 [device]
 battery = "Battery level: {level}%"
 
 [transfer]
-progress = "{percent}% complete for {name}"
+progress = "{@brand.app}: {percent:.1}% complete for {name}"

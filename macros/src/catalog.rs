@@ -2,7 +2,6 @@ use crate::{generate, resources};
 use proc_macro2::{Span, TokenStream};
 use quote::quote;
 use std::collections::BTreeMap;
-use std::path::PathBuf;
 use syn::parse::{Parse, ParseStream};
 use syn::{
     Attribute, Error, Ident, LitBool, LitInt, LitStr, Result, Token, bracketed, parenthesized,
@@ -29,6 +28,7 @@ struct CatalogInput {
     languages: Vec<Language>,
     default: usize,
     fallback: bool,
+    shared: Option<resources::Terms>,
     module: Ident,
     path: LitStr,
     groups: BTreeMap<String, Vec<Attribute>>,
@@ -48,6 +48,7 @@ impl Parse for CatalogInput {
             .collect();
         let default = input.parse::<LitInt>()?.base10_parse()?;
         let fallback = input.parse::<LitBool>()?.value;
+        let shared = crate::shared::import(input, languages.len())?;
         input.parse::<Token![;]>()?;
         if default >= languages.len() {
             return Err(input.error("missing default locale"));
@@ -97,6 +98,7 @@ impl Parse for CatalogInput {
             languages,
             default,
             fallback,
+            shared,
             groups,
             module: module.unwrap_or_else(|| Ident::new("text", Span::call_site())),
             path: path.unwrap_or_else(|| LitStr::new("locales", Span::call_site())),
@@ -110,25 +112,30 @@ pub(crate) fn expand(input: TokenStream) -> Result<TokenStream> {
         languages,
         default,
         fallback,
+        shared,
         module,
         path,
         mut groups,
     } = syn::parse2(input)?;
-    let base = std::env::var_os("CARGO_MANIFEST_DIR")
-        .ok_or_else(|| Error::new(path.span(), "missing CARGO_MANIFEST_DIR"))?;
-    let dir = PathBuf::from(base).join(path.value());
+    let dir = resources::directory(&path)?;
     let (tags, variants): (Vec<_>, Vec<_>) =
         languages.into_iter().map(|Language(t, v)| (t, v)).unzip();
-    let catalog = resources::load(&dir, &tags, default, fallback)?;
-    let files = catalog
-        .files
-        .iter()
-        .map(|p| {
-            p.to_str()
-                .ok_or_else(|| Error::new(path.span(), "non UTF-8 catalog path"))
-        })
-        .collect::<Result<Vec<_>>>()?;
-    let body = generate::modules(&catalog.messages, &owner, &variants, &module, &mut groups)?;
+    let catalog = resources::load(
+        &dir,
+        &tags,
+        default,
+        fallback,
+        resources::Scope::Local(shared.as_ref()),
+    )?;
+    let tracking = catalog.tracking()?;
+    let body = generate::modules(
+        &catalog.messages,
+        &owner,
+        &variants,
+        default,
+        &module,
+        &mut groups,
+    );
     if let Some((key, attrs)) = groups.first_key_value() {
         return Err(Error::new_spanned(
             &attrs[0],
@@ -136,8 +143,7 @@ pub(crate) fn expand(input: TokenStream) -> Result<TokenStream> {
         ));
     }
     Ok(quote! {
-        // Register each successful read in rustc's dep-info for incremental builds.
-        #(const _: &str = ::core::include_str!(#files);)*
+        #tracking
         #[allow(dead_code, unused_macros, unused_imports, non_snake_case)]
         pub(crate) mod #module { #body }
     })

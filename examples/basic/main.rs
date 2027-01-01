@@ -11,7 +11,7 @@ fn main() {
     println!("{}", text::device::battery(85));
     println!(
         "{}",
-        text::transfer::progress!(name = "notes.txt", percent = 65)
+        text::transfer::progress!(name = "notes.txt", percent = 65.0)
     );
     for (language, label) in text::account::login::all() {
         println!("{}: {label}", language.as_str());

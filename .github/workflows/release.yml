@@ -1,0 +1,104 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: 'Use the workspace version. Publishing to crates.io is public and permanent.'
+        required: true
+        type: choice
+        default: dry-run
+        options:
+          - dry-run
+          - both
+          - crates.io
+          - github
+
+permissions:
+  contents: read
+
+concurrency:
+  group: localnx-release
+  cancel-in-progress: false
+
+jobs:
+  test:
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/test.yml
+
+  package:
+    needs: test
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.metadata.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --no-self-update --default
+      - name: Check both crate versions and the macro dependency
+        id: metadata
+        env:
+          TARGET: ${{ inputs.target }}
+        run: |
+          packages=$(cargo metadata --locked --no-deps --format-version 1 | jq '[.packages[] | select(.name == "localnx" or .name == "localnx-macros")]')
+          version=$(jq -er '.[] | select(.name == "localnx") | .version' <<< "$packages")
+          if ! jq -e --arg v "$version" '
+            length == 2 and all(.[]; .version == $v) and
+            any(.[] | select(.name == "localnx") | .dependencies[]; .name == "localnx-macros" and .req == ("=" + $v))
+          ' <<< "$packages" > /dev/null; then
+            echo '::error::Both crates must share a version and localnx must pin that exact localnx-macros version.'
+            exit 1
+          fi
+          if [[ "$TARGET" == both || "$TARGET" == crates.io ]]; then
+            if ! jq -e 'all(.[]; .license or .license_file)' <<< "$packages" > /dev/null; then
+              echo '::error::Set license or license-file for both crates before publishing to crates.io.'
+              exit 1
+            fi
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "localnx-macros and localnx v$version at $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+      - name: Check the GitHub tag before publishing
+        if: inputs.target != 'crates.io'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v${{ steps.metadata.outputs.version }}
+        run: |
+          refs=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" --jq '.[].ref')
+          if grep -Fxq "refs/tags/$TAG" <<< "$refs"; then
+            echo "::error::Tag $TAG already exists. Choose a new version or publish only to crates.io."
+            exit 1
+          fi
+      - name: Verify both packages without uploading
+        if: inputs.target == 'dry-run'
+        run: cargo publish --locked --dry-run -p localnx-macros -p localnx
+      - name: Publish both packages in dependency order
+        if: inputs.target == 'both' || inputs.target == 'crates.io'
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CRATE_TOKEN }}
+        run: |
+          if [[ -z "$CARGO_REGISTRY_TOKEN" ]]; then
+            echo '::error::Set CRATE_TOKEN to a crates.io API token with publish access for both packages.'
+            exit 1
+          fi
+          cargo publish --locked -p localnx-macros -p localnx
+
+  github-release:
+    needs: package
+    if: inputs.target == 'both' || inputs.target == 'github'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Tag the tested commit and generate release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.package.outputs.version }}
+        run: |
+          flags=()
+          if [[ "$VERSION" == *-* ]]; then
+            flags+=(--prerelease)
+          fi
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "localnx v$VERSION" \
+            --generate-notes "${flags[@]}"
